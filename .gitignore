@@ -1,0 +1,29 @@
+# Laravel / PHP
+/vendor/
+/node_modules/
+.env
+.env.*
+/storage/*.key
+/storage/logs/
+/storage/framework/cache/
+/storage/framework/sessions/
+/storage/framework/testing/
+/storage/framework/views/
+/bootstrap/cache/*.php
+/public/hot
+/public/storage
+.phpunit.cache
+
+# IDE & OS
+/.idea/
+/.vscode/
+/*.code-workspace
+.DS_Store
+Thumbs.db
+
+# Logs
+npm-debug.log*
+yarn-error.log*
+
+# Local DB (if any)
+database/*.sqlite
