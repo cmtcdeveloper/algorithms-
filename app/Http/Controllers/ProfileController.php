@@ -1,10 +1,13 @@
 <?php
 
 namespace App\Http\Controllers;
+use App\Support\DateHelpers;
 
 use Illuminate\Http\Request;
 use App\Models\{Profile, Experience, Post};
-use App\Services\ProfileAnalyzerService; // ← مهم!
+use App\Services\ProfileAnalyzerService; // ← مهم! 
+
+
 
 class ProfileController extends Controller
 {
@@ -14,10 +17,36 @@ class ProfileController extends Controller
     }
 
     public function store(Request $request)
-{
+{ 
+
     $data = $request->validate(['json' => 'required|string']);
     $payload = json_decode($data['json'], true);
     if (!$payload) return back()->withErrors(['json' => 'Invalid JSON']);
+     
+  // --- طَبِّع تواريخ الخبرات (يعالج Present و YYYY-MM و YYYY) ---
+$experiences = data_get($payload, 'experiences', []);
+foreach ($experiences as &$exp) {
+    $start = DateHelpers::parseYmOrNull($exp['start'] ?? null);
+    $end   = DateHelpers::parseYmOrNull($exp['end']   ?? null);
+
+    // خزّن تواريخ صالحة فقط (أو null)، وتفادى strings مثل "Present"
+    $exp['start']  = $start ? $start->toDateString() : null; // مثال: 2025-06-01
+    $exp['end']    = $end   ? $end->toDateString()   : null; // أو null لو Present
+
+    // احسب مدة الأشهر (اختياري لو مفيد بالتقييم)
+    $exp['months'] = DateHelpers::monthsBetweenNullable($start, $end);
+}
+unset($exp);
+$payload['experiences'] = $experiences;
+
+// --- طَبِّع posted_at للمنشورات بنفس المنطق (YYYY-MM أو YYYY) ---
+$posts = data_get($payload, 'posts', []);
+foreach ($posts as &$post) {
+    $dt = DateHelpers::parseYmOrNull($post['posted_at'] ?? null);
+    $post['posted_at'] = $dt ? $dt->toDateString() : null;
+}
+unset($post);
+$payload['posts'] = $posts;
 
     // 1) إنشاء البروفايل
     $profile = Profile::create([

@@ -4,6 +4,30 @@
 @php
   $p = $analysis->profile;
 @endphp
+@php
+// نضمن وجود كل المفاتيح لتفادي Undefined array key
+$vm = array_replace_recursive([
+  'overall_score' => 0,
+  'kpis' => [
+    'overall' => 0, 'seo' => 0, 'completeness' => 0,
+    'skills' => 0, 'activity' => 0, 'engagement' => 0,
+    'network' => 0, 'consistency' => 0,
+  ],
+  'analytics' => [
+    'top_keywords' => [],
+    'weekly_trend' => [],
+    'engagement_by_type' => ['text' => 0, 'image' => 0, 'video' => 0, 'article' => 0],
+    'keyword_coverage' => ['covered' => 0, 'missing' => 0],
+    'skills_comparison' => ['present' => [], 'missing' => []],
+    'followers_growth' => [],
+    'scatter_data' => [],
+    // مصفوفة 7x24 للنشاط (أيام × ساعات) افتراضيًا كلها صفر
+    'activity_heatmap' => array_fill(0, 7, array_fill(0, 24, 0)),
+  ],
+  'recommendations' => [],
+], is_array($vm ?? null) ? $vm : []);
+@endphp
+  
 
 <!-- Header Section -->
 <div class="no-print mb-6 flex items-center justify-between">
@@ -184,23 +208,31 @@
 <div class="bg-white rounded-2xl shadow-lg p-6 mb-6">
   <h3 class="text-xl font-semibold mb-4 text-gray-900">التوصيات القابلة للتنفيذ</h3>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-    @foreach($vm['recommendations'] as $index => $rec)
-    <div class="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
-      <div class="flex items-start justify-between mb-2">
-        <h4 class="font-semibold text-gray-900">{{ $rec['title'] }}</h4>
-        <div class="flex items-center gap-2">
-          <span class="px-2 py-1 text-xs rounded-full {{ $rec['impact'] >= 8 ? 'bg-red-100 text-red-800' : ($rec['impact'] >= 5 ? 'bg-orange-100 text-orange-800' : 'bg-green-100 text-green-800') }}">
-            التأثير: {{ $rec['impact'] }}
-          </span>
-          <span class="px-2 py-1 text-xs rounded-full {{ $rec['effort'] <= 3 ? 'bg-green-100 text-green-800' : ($rec['effort'] <= 6 ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-800') }}">
-            الجهد: {{ $rec['effort'] }}
-          </span>
-        </div>
+  {{-- قبل التكرار مباشرة --}}
+@php
+  $recs = $vm['recommendations'] ?? [];
+@endphp
+
+@forelse($recs as $index => $rec)
+  <div class="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
+    <div class="flex items-start justify-between mb-2">
+      <h4 class="font-semibold text-gray-900">{{ $rec['title'] ?? '—' }}</h4>
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-1 text-xs rounded-full {{ ($rec['impact'] ?? 0) >= 8 ? 'bg-red-100 text-red-800' : (($rec['impact'] ?? 0) >= 5 ? 'bg-orange-100 text-orange-800' : 'bg-green-100 text-green-800') }}">
+          التأثير: {{ $rec['impact'] ?? 0 }}
+        </span>
+        <span class="px-2 py-1 text-xs rounded-full {{ ($rec['effort'] ?? 0) <= 3 ? 'bg-green-100 text-green-800' : (($rec['effort'] ?? 0) <= 6 ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-800') }}">
+          الجهد: {{ $rec['effort'] ?? 0 }}
+        </span>
       </div>
-      <p class="text-gray-600 text-sm">{{ $rec['text'] }}</p>
-      <div class="mt-2 text-xs text-gray-500">الأولوية: {{ $rec['priority'] }}</div>
     </div>
-    @endforeach
+    <p class="text-gray-600 text-sm">{{ $rec['text'] ?? '' }}</p>
+    <div class="mt-2 text-xs text-gray-500">الأولوية: {{ $rec['priority'] ?? 0 }}</div>
+  </div>
+@empty
+  <div class="text-gray-500 text-sm p-3">لا توجد توصيات حالياً.</div>
+@endforelse
+
   </div>
 </div>
 
@@ -272,12 +304,8 @@ document.addEventListener('DOMContentLoaded', function(){
   });
   
   // Intersection Observer for off-screen charts
-  function whenVisible(el, cb){
-    const io = new IntersectionObserver(([e])=>{
-      if(e.isIntersecting){ cb(); io.disconnect(); }
-    });
-    io.observe(el);
-  }
+  function whenVisible(el, cb){ cb(); }  // أرسم التشارت فورًا بدون مراقبة
+
 
   // Convert PHP data to JavaScript
   const vm = @json($vm);

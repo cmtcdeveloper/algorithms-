@@ -1,93 +1,115 @@
-﻿<?php
+<?php
 
 namespace App\Http\Controllers;
 
 use App\Models\Analysis;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use HeadlessChromium\BrowserFactory;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class PdfController extends Controller
 {
     /**
-     * تصدير PDF (موصى به) بالتقاط الصفحة مع الرسوم عبر chrome-php/chrome
+     * التصدير الموصى به: التقاط الـ Blade مع الرسوم (Chart.js) عبر Chrome headless
      */
     public function exportBrowsershot(Analysis $analysis)
     {
+        // URL لصفحة التقرير نفسها (تحتوي الرسوم)
         $url = route('analyses.show', $analysis->id);
 
-        $outDir = storage_path('app/reports');
-        if (!is_dir($outDir)) {
-            @mkdir($outDir, 0775, true);
+        // مسار المتصفح من .env أو محاولة تلقائية
+        $chromePath = env('CHROME_PATH');
+
+        $factory = $chromePath
+            ? new BrowserFactory($chromePath)
+            : new BrowserFactory(); // سيحاول اكتشافه تلقائياً
+
+        // بروفايل مؤقت للمتصفح
+        $userDataDir = storage_path('app/chrome-user-'.Str::random(10));
+        if (! is_dir($userDataDir)) {
+            @mkdir($userDataDir, 0777, true);
         }
-        $path = $outDir . DIRECTORY_SEPARATOR . 'analysis-' . $analysis->id . '.pdf';
 
-        // مسار Chrome من .env أو المسارات الشائعة
-        $chromePath = $this->getChromePath();
-
-        $browserFactory = new BrowserFactory($chromePath);
-        $browser = $browserFactory->createBrowser([
-            'headless'    => true,
-            'noSandbox'   => true,
-            'userDataDir' => storage_path('app/chrome-user'),
-            'windowSize'  => [1280, 1800],
-            'customFlags' => ['--disable-gpu','--no-zygote','--disable-setuid-sandbox'],
-        ]);
+        // مجلد الإخراج
+        $outDir = storage_path('app/public/reports');
+        if (! is_dir($outDir)) {
+            @mkdir($outDir, 0777, true);
+        }
+        $outPath = $outDir . '/analysis-'.$analysis->id.'-'.date('Ymd-His').'.pdf';
 
         try {
-            $page = $browser->createPage();
-            $page->navigate($url)->waitForNavigation();
-
-            // انتظر اكتمال الرسوم (أضف window.__chartsReady=true في الـBlade بعد آخر تشارت)
-            try { $page->waitForFunction('window.__chartsReady === true', 7000); } catch (\Throwable $e) { usleep(700000); }
-
-            $pdf = $page->pdf([
-                'printBackground'     => true,
-                'displayHeaderFooter' => false,
-                'paperWidth'          => 8.27,  // A4
-                'paperHeight'         => 11.69, // A4
-                'marginTop'           => 10,
-                'marginBottom'        => 10,
-                'marginLeft'          => 10,
-                'marginRight'         => 10,
+            // شغّل المتصفح مع أعلام مناسبة للوندوز/سيرفر
+            $browser = $factory->createBrowser([
+                'headless'       => true,
+                'startupTimeout' => 60,
+                'userDataDir'    => $userDataDir,
+                'windowSize'     => [1280, 1800],
+                // تمرير أعلام إضافية لسطر أوامر كروم
+                'customFlags'    => [
+                    '--headless=new',
+                    '--disable-gpu',
+                    '--disable-dev-shm-usage',
+                    '--disable-software-rasterizer',
+                    '--no-first-run',
+                    '--no-default-browser-check',
+                    '--disable-extensions',
+                    '--hide-scrollbars',
+                    '--font-render-hinting=none',
+                    '--no-crashpad',
+                    '--disable-crash-reporter',
+                ],
+                // لو كنت على بيئة Docker/Linux دون صلاحيات: فعّل التالي
+                // 'noSandbox'      => true,
+                // 'envVariables'   => ['DISPLAY' => ':0'], // للينُكس فقط عند الحاجة
+                // للتشخيص:
+                // 'debugLogger'    => 'php://stderr',
             ]);
 
-            $pdf->saveToFile($path);
-        } finally {
-            $browser->close();
-        }
+            try {
+                $page = $browser->createPage();
 
-        return response()->download($path)->deleteFileAfterSend(true);
+                // انتقل إلى صفحة التقرير
+                $page->navigate($url)->waitForNavigation();
+
+                // انتظر اكتمال رسم الشارتس (إن رغبت، انتظر عنصر معين)
+                // small grace period:
+                usleep(800000); // 0.8 ثانية
+
+                // اطبع PDF مع الخلفيات (لألوان الشارتس/الـ CSS)
+                $pdf = $page->pdf([
+                    'printBackground' => true,
+                    'displayHeaderFooter' => false,
+                    'preferCSSPageSize' => true,
+                    // 'marginTop' => 0, 'marginBottom' => 0, 'marginLeft' => 0, 'marginRight' => 0,
+                ])->getStream();
+
+                // خزّن الملف
+                Storage::put('public/reports/'.basename($outPath), $pdf);
+
+            } finally {
+                // اغلق المتصفح مهما حدث
+                $browser->close();
+            }
+
+            // أعِد التنزيل
+            return response()->download($outPath);
+
+        } catch (\Throwable $e) {
+            Log::error('Chrome PDF failed', ['err' => $e->getMessage()]);
+            // رجوع تلقائي لطريقة DomPDF
+            return $this->exportDomPdf($analysis);
+        }
     }
 
     /**
-     * بديل خفيف (DOMPDF) بدون رسوم
+     * بديل خفيف: DomPDF (بدون تشغيل متصفح)
      */
     public function exportDomPdf(Analysis $analysis)
     {
-        $pdf = Pdf::loadView('analyses.pdf-lite', [
-            'analysis' => $analysis->load('profile', 'recommendations'),
-        ])->setPaper('a4');
-
-        return $pdf->download('analysis-' . $analysis->id . '-lite.pdf');
-    }
-
-    /**
-     * إيجاد مسار Chrome
-     */
-    protected function getChromePath(): string
-    {
-        $candidates = array_filter([
-            env('CHROME_PATH'),
-            env('PUPPETEER_EXECUTABLE_PATH'),
-            'C:\Program Files\Google\Chrome\Application\chrome.exe',
-            'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
-            '/usr/bin/google-chrome',
-            '/usr/bin/chromium-browser',
-            '/usr/bin/chromium',
-        ]);
-        foreach ($candidates as $p) {
-            if ($p && file_exists($p)) return $p;
-        }
-        return 'chrome'; // سيبحث عنه في PATH
+        $pdf = Pdf::loadView('analyses.show', ['analysis' => $analysis])
+            ->setOption(['isHtml5ParserEnabled' => true, 'isRemoteEnabled' => true]);
+        return $pdf->download('analysis-'.$analysis->id.'.pdf');
     }
 }
